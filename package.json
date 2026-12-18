@@ -1,0 +1,22 @@
+{
+  "name": "tambola-game",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time multiplayer Tambola/Housie — host, QR joining, tickets, voice calling, validated claims",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/unit.test.js",
+    "test:integration": "node test/integration.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "express": "^4.19.2",
+    "pg": "^8.12.0",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.7.5"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.7.5"
+  }
+}

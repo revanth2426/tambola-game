@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tambola — Real-Time Multiplayer Housie</title>
+<meta name="description" content="Host a live Tambola/Housie game. Players join by QR code, get tickets, numbers are called with voice and marked automatically.">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<canvas id="confetti" aria-hidden="true"></canvas>
+<header class="topbar">
+  <div class="brand"><span class="brand-ball">90</span><div><strong>Tambola</strong><small>Live Housie</small></div></div>
+  <div class="top-actions">
+    <span id="connStatus" class="pill pill-muted">Connecting…</span>
+    <button id="audioBtn" class="btn btn-ghost" type="button">Enable sound</button>
+    <button id="leaveBtn" class="btn btn-ghost hidden" type="button">Leave game</button>
+  </div>
+</header>
+
+<main>
+  <!-- HOME -->
+  <section id="homeView">
+    <div class="hero">
+      <h1>Host a Tambola night.<br><span>Everyone plays from their own phone.</span></h1>
+      <p>Create a game, show the QR code, approve players, and call numbers — tickets mark themselves and winners are verified by the server.</p>
+    </div>
+    <div class="grid-2">
+      <form id="createForm" class="card">
+        <h2>Create a game <span class="tag">Host</span></h2>
+        <label>Game name <input name="name" value="Family Tambola Night" maxlength="60" required></label>
+        <div class="row">
+          <label>Max players <input name="maxPlayers" type="number" min="2" max="500" value="50"></label>
+          <label>Tickets per player <input name="ticketsPerPlayer" type="number" min="1" max="6" value="1"></label>
+        </div>
+        <div class="row">
+          <label>Calling mode
+            <select name="callingMode"><option value="manual">Manual</option><option value="auto">Automatic</option></select></label>
+          <label>Auto interval (seconds)
+            <select name="autoIntervalSec"><option>3</option><option selected>5</option><option>7</option><option>10</option></select></label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" name="approvalRequired" checked> Host approval to join</label>
+          <label><input type="checkbox" name="allowMultipleTickets" checked> Players may request extra tickets</label>
+          <label><input type="checkbox" name="lateJoining"> Allow late joining after start</label>
+          <label><input type="checkbox" name="voiceEnabled" checked> Voice announcements</label>
+          <label><input type="checkbox" name="soundEnabled" checked> Sound effects</label>
+          <label><input type="checkbox" name="autoApproveClaims"> Auto-approve valid claims</label>
+        </div>
+        <h3>Winning patterns &amp; prizes</h3>
+        <div id="patternPicker" class="pattern-picker"></div>
+        <details class="custom-pattern">
+          <summary>Add a custom pattern</summary>
+          <p class="hint">Tap cells on the sample ticket. A claim needs at least 3 of the selected cells to contain numbers on the player's ticket, and all of those numbers called.</p>
+          <div id="customGrid" class="custom-grid" role="group" aria-label="Custom pattern cells"></div>
+          <div class="row">
+            <label>Pattern name <input id="customName" placeholder="e.g. Lucky Corners Plus" maxlength="40"></label>
+            <label>Prize <input id="customPrize" placeholder="e.g. ₹500" maxlength="60"></label>
+          </div>
+          <label class="check-inline"><input type="checkbox" id="customEnabled"> Include this custom pattern</label>
+        </details>
+        <button class="btn btn-primary btn-big" type="submit">Create game &amp; show QR code</button>
+        <p class="hint">You will get a room code and a private host link session on this device. Keep this tab open while hosting.</p>
+      </form>
+
+      <form id="joinForm" class="card">
+        <h2>Join a game <span class="tag tag-blue">Player</span></h2>
+        <label>Room code <input name="code" id="joinCode" placeholder="e.g. K7P2QX" maxlength="10" autocapitalize="characters" required></label>
+        <label>Your name <input name="name" placeholder="e.g. Priya" maxlength="40" required></label>
+        <label>Mobile number (optional) <input name="mobile" type="tel" placeholder="For host identification" maxlength="20"></label>
+        <label>Tickets requested <input name="requestedTickets" type="number" min="1" max="6" value="1"></label>
+        <button class="btn btn-primary btn-big" type="submit">Join game</button>
+        <p class="hint">Scanned a QR code? The room code is filled in for you — just add your name.</p>
+        <div class="how">
+          <h3>How it works</h3>
+          <ol>
+            <li>Host creates a game and displays the QR code.</li>
+            <li>Players scan, enter their name, host approves.</li>
+            <li>Tickets appear on each phone and mark automatically as numbers are called.</li>
+            <li>Tap Claim when you complete a pattern — the server verifies it instantly.</li>
+          </ol>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- GAME (host / player / display rendered by app.js) -->
+  <section id="gameView" class="hidden">
+    <div id="gameRoot"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden" role="status"></div>
+<div id="winnerBanner" class="winner-banner hidden" role="alert"></div>
+
+<footer>Tambola Live · Numbers 1–90 · Every claim is verified against the server's called numbers.</footer>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
