@@ -6,6 +6,7 @@ let session=null;      // {code,role,token,playerId}
 let state=null;
 let joinUrl='';
 let audioOn=false, muted=false, volume=0.9, lang='en-IN', audioCtx=null, musicNodes=null;
+let speechUnlocked=false;
 const speechQueue=[]; let speaking=false;
 
 try{ session=JSON.parse(localStorage.getItem('tambola-session')||'null'); }catch(e){ session=null; }
@@ -16,16 +17,54 @@ function toast(msg,ms=3600){ const t=$('#toast'); t.textContent=msg; t.classList
   clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms); }
 
 /* ---------- Audio ---------- */
+function pickVoice(){
+  if(!('speechSynthesis' in window)) return null;
+  const voices=speechSynthesis.getVoices();
+  return voices.find(x=>x.lang===lang)
+    || voices.find(x=>x.lang&&x.lang.startsWith(lang.slice(0,2)))
+    || voices.find(x=>x.default) || voices[0] || null;
+}
+if('speechSynthesis' in window){
+  speechSynthesis.getVoices(); // preload voice list (async on some browsers)
+  speechSynthesis.addEventListener?.('voiceschanged',()=>speechSynthesis.getVoices());
+}
+/* iOS/Safari only allows speechSynthesis later if an utterance was spoken
+   during a user tap. Joining/creating/enabling sound are taps, so speak a
+   short confirmation then to unlock announcements for the whole game. */
+function unlockSpeech(){
+  if(!('speechSynthesis' in window)||muted) return;
+  try{
+    speechSynthesis.resume();
+    if(speechUnlocked) return;
+    speechUnlocked=true;
+    const u=new SpeechSynthesisUtterance('Sound on.');
+    u.lang=lang; u.rate=1; u.volume=volume;
+    const v=pickVoice(); if(v) u.voice=v;
+    speechSynthesis.speak(u);
+  }catch(e){ /* voice is best-effort; visual calling still works */ }
+}
 function ensureAudio(){
   if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
   if(audioCtx.state==='suspended') audioCtx.resume();
-  audioOn=true; $('#audioBtn').textContent=muted?'Unmute':'Sound on';
+  audioOn=true; $('#audioBtn').textContent=muted?'Unmute':'Mute';
+  unlockSpeech();
 }
 $('#audioBtn').addEventListener('click',()=>{
   if(!audioOn){ ensureAudio(); beep(660,.12); toast('Sound enabled. Number announcements will play on this device.'); }
-  else { muted=!muted; $('#audioBtn').textContent=muted?'Unmute':'Sound on';
-    if(muted && 'speechSynthesis' in window) speechSynthesis.cancel(); }
+  else { muted=!muted; $('#audioBtn').textContent=muted?'Unmute':'Mute';
+    if(muted && 'speechSynthesis' in window) speechSynthesis.cancel();
+    if(!muted){ speechUnlocked=false; unlockSpeech(); } }
 });
+function testVoice(){
+  muted=false; ensureAudio();
+  if(!('speechSynthesis' in window)) return toast('This browser has no built-in voice. Try Chrome or Safari.');
+  speechSynthesis.cancel(); speechQueue.length=0; speaking=false;
+  const u=new SpeechSynthesisUtterance('Number 66. Clickety Click.');
+  u.lang=lang; u.rate=.92; u.volume=volume;
+  const v=pickVoice(); if(v) u.voice=v;
+  u.onerror=()=>toast('Voice was blocked. Check silent switch and volume, then tap Test voice again.',5200);
+  speechSynthesis.resume(); speechSynthesis.speak(u);
+}
 function beep(freq,dur=.15,delay=0,type='sine'){
   if(!audioOn||muted||!audioCtx) return;
   if(state&&state.settings&&state.settings.soundEnabled===false) return;
@@ -50,12 +89,15 @@ function pumpSpeech(){
   const u=new SpeechSynthesisUtterance(
     lang.startsWith('en')?`Number ${number}. ${nickname}.`:`${number}. ${nickname}.`);
   u.lang=lang; u.rate=.92; u.volume=volume;
-  const voices=speechSynthesis.getVoices();
-  const v=voices.find(x=>x.lang===lang)||voices.find(x=>x.lang&&x.lang.startsWith(lang.slice(0,2)));
-  if(v) u.voice=v;
-  u.onend=u.onerror=()=>{ speaking=false; pumpSpeech(); };
+  const v=pickVoice(); if(v) u.voice=v;
+  const safety=setTimeout(()=>{ if(speaking){ speaking=false; pumpSpeech(); } },8000);
+  u.onend=()=>{ clearTimeout(safety); speaking=false; pumpSpeech(); };
+  u.onerror=e=>{ clearTimeout(safety); speaking=false;
+    if(e&&(e.error==='not-allowed'||e.error==='audio-busy'))
+      toast('Voice announcement was blocked. Tap Enable sound, then Test voice.',5200);
+    pumpSpeech(); };
+  speechSynthesis.resume(); // iOS can leave synthesis paused after backgrounding
   speechSynthesis.speak(u);
-  setTimeout(()=>{ if(speaking){ speaking=false; pumpSpeech(); } },8000); // safety
 }
 function toggleMusic(on){
   if(on){ ensureAudio();
@@ -250,6 +292,7 @@ function audioBarHtml(){
   return `<div class="card"><h3 style="margin-top:0">Audio on this device</h3>
     <div class="audio-bar">
       <button class="btn btn-sm" data-action="enable-audio" type="button">${audioOn?(muted?'Unmute':'Mute'):'Enable sound'}</button>
+      <button class="btn btn-sm" data-action="test-voice" type="button">Test voice</button>
       <label style="margin:0">Language
         <select id="langSel">
           <option value="en-IN" ${lang==='en-IN'?'selected':''}>English</option>
@@ -509,6 +552,7 @@ function bindCommon(){
       if(text) hostEmit('host:announce',{text});
     }
     if(a==='enable-audio') $('#audioBtn').click();
+    if(a==='test-voice') testVoice();
   }));
   const langSel=$('#langSel');
   if(langSel) langSel.addEventListener('change',()=>{ lang=langSel.value; toast('Announcement language updated'); });
