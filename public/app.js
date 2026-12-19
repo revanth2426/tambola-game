@@ -16,6 +16,74 @@ function saveSession(){ if(session) localStorage.setItem('tambola-session',JSON.
 function toast(msg,ms=3600){ const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden');
   clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms); }
 
+/* ---------- In-page confirmation (no native dialogs) ---------- */
+let confirmResolve=null;
+function confirmDialog(title,message,confirmLabel='Confirm',danger=false){
+  if(confirmResolve) return Promise.resolve(false); // one dialog at a time
+  const overlay=$('#confirmOverlay'), ok=$('#confirmOk'), cancel=$('#confirmCancel');
+  $('#confirmTitle').textContent=title;
+  $('#confirmMessage').textContent=message;
+  ok.textContent=confirmLabel;
+  ok.className='btn '+(danger?'btn-red':'btn-primary');
+  overlay.classList.remove('hidden');
+  const previouslyFocused=document.activeElement;
+  return new Promise(resolve=>{
+    confirmResolve=resolve;
+    const done=value=>{
+      overlay.classList.add('hidden');
+      ok.removeEventListener('click',onOk);
+      cancel.removeEventListener('click',onCancel);
+      overlay.removeEventListener('click',onBackdrop);
+      document.removeEventListener('keydown',onKey,true);
+      confirmResolve=null;
+      if(previouslyFocused&&previouslyFocused.focus) previouslyFocused.focus();
+      resolve(value);
+    };
+    const onOk=()=>done(true);
+    const onCancel=()=>done(false);
+    const onBackdrop=e=>{ if(e.target===overlay) done(false); };
+    const onKey=e=>{
+      if(e.key==='Escape'){ e.preventDefault(); done(false); }
+      else if(e.key==='Tab'){ // keep focus inside the dialog
+        e.preventDefault();
+        (document.activeElement===ok?cancel:ok).focus();
+      }
+    };
+    ok.addEventListener('click',onOk);
+    cancel.addEventListener('click',onCancel);
+    overlay.addEventListener('click',onBackdrop);
+    document.addEventListener('keydown',onKey,true);
+    (danger?cancel:ok).focus(); // destructive actions default to Cancel
+  });
+}
+
+/* ---------- Screen wake lock + vibration (best-effort) ---------- */
+let wakeLock=null, wakeLockPending=false, wakeLockWanted=false;
+async function acquireWakeLock(){
+  if(wakeLock||wakeLockPending||document.hidden) return;
+  if(!('wakeLock' in navigator)) return;
+  wakeLockPending=true;
+  try{
+    wakeLock=await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release',()=>{ wakeLock=null; });
+  }catch(e){ wakeLock=null; /* unsupported / not allowed — game still works */ }
+  wakeLockPending=false;
+}
+async function releaseWakeLock(){
+  const lock=wakeLock; wakeLock=null;
+  try{ if(lock) await lock.release(); }catch(e){ /* already released */ }
+}
+function syncWakeLock(){
+  wakeLockWanted=!!(state&&(state.status==='playing'||state.status==='paused'));
+  if(wakeLockWanted) acquireWakeLock(); else releaseWakeLock();
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&wakeLockWanted) acquireWakeLock();
+});
+function buzz(pattern){
+  try{ if(navigator.vibrate) navigator.vibrate(pattern); }catch(e){ /* no-op */ }
+}
+
 /* ---------- Audio ---------- */
 function pickVoice(){
   if(!('speechSynthesis' in window)) return null;
@@ -149,6 +217,7 @@ socket.on('disconnect',()=>{ $('#connStatus').textContent='Reconnecting…';
 socket.on('state',s=>{ state=s; showGame(); });
 socket.on('numberCalled',({number,nickname})=>{
   beep(740,.14); speakNumber(number,nickname);
+  if(state&&(state.role==='player'||state.role==='display')) buzz(60);
 });
 socket.on('notice',n=>{
   if(n.type==='join') joinSound();
@@ -156,14 +225,25 @@ socket.on('notice',n=>{
   else if(n.type==='claim') toast(n.message);
 });
 socket.on('winner',w=>{
-  winnerSound(); confetti();
+  winnerSound(); confetti(); buzz([120,60,120,60,240]);
   const b=$('#winnerBanner');
   b.innerHTML=`Winner — ${esc(w.playerName)}<br><small>${esc(w.patternName)} · Ticket ${esc(w.ticketId)}${w.prize?` · ${esc(w.prize)}`:''}</small>`;
   b.classList.remove('hidden'); setTimeout(()=>b.classList.add('hidden'),6500);
 });
-$('#leaveBtn').addEventListener('click',()=>{
-  if(session&&session.role==='host'&&!confirm('Leave the host view on this device? The game stays saved and you can only return if this browser keeps the session — leaving clears it.')) return;
-  session=null; state=null; saveSession();
+$('#leaveBtn').addEventListener('click',async()=>{
+  if(session&&session.role==='host'){
+    const ok=await confirmDialog('Leave host view?',
+      'The game stays saved, but leaving clears the host session on this device — you may not be able to return as host.',
+      'Leave game',true);
+    if(!ok) return;
+  }else if(session&&session.role==='player'){
+    const ok=await confirmDialog('Leave this game?',
+      'Your ticket session on this device will be cleared. To play again you would need to rejoin and be approved by the host.',
+      'Leave game',true);
+    if(!ok) return;
+  }
+  session=null; state=null; saveSession(); syncWakeLock();
+  document.title='Tambola — Real-Time Multiplayer Housie';
   $('#gameView').classList.add('hidden'); $('#homeView').classList.remove('hidden');
   $('#leaveBtn').classList.add('hidden'); history.replaceState({},'',location.pathname);
 });
@@ -238,6 +318,8 @@ $('#joinForm').addEventListener('submit',e=>{
 /* ---------- Rendering ---------- */
 function showGame(){
   if(!state) return;
+  syncWakeLock(); // keep screen awake while playing/paused; released when ended
+  document.title=state.current?`${state.current} · ${state.name} — Tambola`:`${state.name} — Tambola`;
   $('#homeView').classList.add('hidden');
   $('#gameView').classList.remove('hidden');
   $('#leaveBtn').classList.remove('hidden');
@@ -260,10 +342,13 @@ function boardHtml(clickable){
       : `<span class="cell ${cls}">${n}</span>`;
   }).join('')}</div>`;
 }
+let lastShownCurrent=null;
 function currentHtml(){
   const last5=[...state.called].slice(-5).reverse();
+  const isNew=!!state.current&&state.current!==lastShownCurrent; // pop only for a fresh number, not every re-render
+  lastShownCurrent=state.current;
   return `<div class="current-wrap">
-    <div class="current-ball ${state.current?'pop':''}"><div>
+    <div class="current-ball ${isNew?'pop':''}"><div>
       <div class="num">${state.current??'—'}</div>
     </div></div>
     <div>
@@ -302,7 +387,7 @@ function audioBarHtml(){
       <label style="margin:0">Volume <input id="volRange" type="range" min="0" max="1" step="0.05" value="${volume}"></label>
       <label class="check-inline" style="margin:0"><input type="checkbox" id="musicToggle" ${musicNodes?'checked':''}> Background music</label>
     </div>
-    <p class="hint">Browsers require a tap before sound can play — enable sound before the game starts. Voice uses your device's built-in speech voices, so Hindi/Telugu quality depends on the phone.</p>
+    <p class="hint">Before the game starts, tap <b>Enable sound</b> — you should hear “Sound on” — then tap <b>Test voice</b> to check announcements work on this device. Voice uses your device's built-in speech voices, so Hindi/Telugu quality depends on the phone.</p>
   </div>`;
 }
 function winnersHtml(){
@@ -501,14 +586,25 @@ function hostEmit(event,extra={},cb){
 }
 function bindCommon(){
   const root=$('#gameRoot');
-  root.querySelectorAll('[data-call]').forEach(b=>b.addEventListener('click',()=>{
-    if(confirm(`Call number ${b.dataset.call} manually?`))
-      hostEmit('host:callManual',{number:Number(b.dataset.call)});
+  root.querySelectorAll('[data-call]').forEach(b=>b.addEventListener('click',async()=>{
+    const ok=await confirmDialog(`Call ${b.dataset.call} manually?`,
+      `Number ${b.dataset.call} will be announced to every player right away.`,'Call number');
+    if(ok) hostEmit('host:callManual',{number:Number(b.dataset.call)});
   }));
-  root.querySelectorAll('[data-host]').forEach(b=>b.addEventListener('click',()=>{
+  root.querySelectorAll('[data-host]').forEach(b=>b.addEventListener('click',async()=>{
     const a=b.dataset.host, id=b.dataset.id;
-    if(a==='end'&&!confirm('End the game for everyone? Results are saved and numbers can no longer be called.')) return;
-    if(a==='undo'&&!confirm('Undo the last called number on every device?')) return;
+    if(a==='end'){
+      const ok=await confirmDialog('End the game?',
+        'The game will end for everyone. Results are saved and numbers can no longer be called.',
+        'End game',true);
+      if(!ok) return;
+    }
+    if(a==='undo'){
+      const last=state.called[state.called.length-1];
+      const ok=await confirmDialog('Undo last number?',
+        `Number ${last} will be removed on every device, as if it was never called.`,'Undo',true);
+      if(!ok) return;
+    }
     if(a==='autoToggle'){
       const intervalSec=Number(($('#autoInterval')||{}).value||state.settings.autoIntervalSec);
       return hostEmit('host:auto',{enabled:!state.autoEnabled,intervalSec});
@@ -560,4 +656,11 @@ function bindCommon(){
   if(vol) vol.addEventListener('input',()=>{ volume=Number(vol.value); });
   const music=$('#musicToggle');
   if(music) music.addEventListener('change',()=>toggleMusic(music.checked));
+  const announce=$('#announceText');
+  if(announce) announce.addEventListener('keydown',e=>{
+    if(e.key==='Enter'){ e.preventDefault();
+      const text=announce.value.trim();
+      if(text) hostEmit('host:announce',{text});
+    }
+  });
 }

@@ -90,6 +90,16 @@
   </section>
 </main>
 
+<div id="confirmOverlay" class="modal-overlay hidden">
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <h2 id="confirmTitle">Are you sure?</h2>
+    <p id="confirmMessage"></p>
+    <div class="modal-actions">
+      <button id="confirmCancel" class="btn" type="button">Cancel</button>
+      <button id="confirmOk" class="btn btn-primary" type="button">Confirm</button>
+    </div>
+  </div>
+</div>
 <div id="toast" class="toast hidden" role="status"></div>
 <div id="winnerBanner" class="winner-banner hidden" role="alert"></div>
 

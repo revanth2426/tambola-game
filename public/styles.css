@@ -154,6 +154,23 @@ input:focus,select:focus,textarea:focus{border-color:var(--cyan);box-shadow:0 0 
   background:linear-gradient(135deg,#b45309,#7c3aed);box-shadow:var(--shadow);font-size:clamp(19px,4vw,30px);font-weight:900}
 footer{text-align:center;color:var(--muted);padding:24px;font-size:13px}
 
+/* Confirmation modal */
+.modal-overlay{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:18px;
+  background:rgba(5,8,24,.72);backdrop-filter:blur(5px)}
+.modal{width:min(430px,100%);background:linear-gradient(180deg,var(--card2),var(--card));
+  border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:24px;animation:modal-in .18s ease}
+@keyframes modal-in{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+.modal h2{margin:0 0 10px;font-size:22px}
+.modal p{color:var(--muted);line-height:1.55;margin:0 0 20px}
+.modal-actions{display:flex;gap:10px}
+.modal-actions .btn{flex:1;min-height:50px;font-size:16px}
+.btn:focus-visible{outline:3px solid rgba(34,211,238,.65);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  .current-ball.pop,.board .current-cell,.ticket-grid .tcell.just,.modal{animation:none}
+  .spinner{animation-duration:2.4s}
+}
+
 /* Projector / display */
 .display-mode .current-ball{width:min(38vh,340px)}
 .display-mode .current-ball .num{font-size:min(17vh,150px)}
