@@ -13,6 +13,32 @@ try{ session=JSON.parse(localStorage.getItem('tambola-session')||'null'); }catch
 function saveSession(){ if(session) localStorage.setItem('tambola-session',JSON.stringify(session));
   else localStorage.removeItem('tambola-session'); }
 
+/* ---------- Host login (players need no login) ---------- */
+let hostAuthToken=null;
+try{ hostAuthToken=localStorage.getItem('tambola-host-auth')||null; }catch(e){}
+function setHostAuth(tok){
+  hostAuthToken=tok||null;
+  try{ if(tok) localStorage.setItem('tambola-host-auth',tok);
+       else localStorage.removeItem('tambola-host-auth'); }catch(e){}
+  renderHostAuth();
+}
+function renderHostAuth(){
+  const loggedIn=!!hostAuthToken;
+  const loginForm=$('#hostLoginForm'), createForm=$('#createForm'), line=$('#hostLoggedIn');
+  if(loginForm) loginForm.classList.toggle('hidden',loggedIn);
+  if(createForm) createForm.classList.toggle('hidden',!loggedIn);
+  if(line) line.classList.toggle('hidden',!loggedIn);
+}
+async function verifyHostAuth(){
+  if(!hostAuthToken){ renderHostAuth(); return; }
+  try{
+    const r=await fetch('/api/host/verify',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({hostAuthToken})});
+    if(!r.ok) setHostAuth(null); else renderHostAuth();
+  }catch(e){ renderHostAuth(); } // offline: keep token, server still enforces
+}
+
 function toast(msg,ms=3600){ const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden');
   clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms); }
 
@@ -276,6 +302,36 @@ $('#customGrid').addEventListener('click',e=>{
 const params=new URLSearchParams(location.search);
 if(params.get('join')) $('#joinCode').value=params.get('join').toUpperCase();
 
+$('#hostLoginForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const f=new FormData(e.target);
+  const errEl=$('#hostLoginError');
+  try{
+    const r=await fetch('/api/host/login',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:f.get('username'),password:f.get('password')})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.hostAuthToken){
+      const msg=d.error||'Invalid host username or password';
+      if(errEl){ errEl.textContent=msg; errEl.classList.remove('hidden'); }
+      return toast(msg);
+    }
+    if(errEl) errEl.classList.add('hidden');
+    e.target.reset();
+    setHostAuth(d.hostAuthToken);
+    toast('Logged in as host');
+  }catch(err){ toast('Could not reach the server. Try again.'); }
+});
+$('#hostLogoutBtn').addEventListener('click',async()=>{
+  const tok=hostAuthToken;
+  setHostAuth(null);
+  toast('Logged out');
+  try{ await fetch('/api/host/logout',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({hostAuthToken:tok})}); }catch(e){}
+});
+verifyHostAuth();
+
 $('#createForm').addEventListener('submit',e=>{
   e.preventDefault(); ensureAudio();
   const f=new FormData(e.target);
@@ -291,14 +347,19 @@ $('#createForm').addEventListener('submit',e=>{
       cells:[...customCells].map(k=>k.split(',').map(Number))});
   }
   if(!patterns.length) return toast('Select at least one winning pattern.');
+  if(!hostAuthToken){ renderHostAuth(); return toast('Host login required'); }
   socket.emit('game:create',{
+    hostAuthToken,
     name:f.get('name'),maxPlayers:f.get('maxPlayers'),ticketsPerPlayer:f.get('ticketsPerPlayer'),
     callingMode:f.get('callingMode'),autoIntervalSec:f.get('autoIntervalSec'),
     approvalRequired:!!f.get('approvalRequired'),allowMultipleTickets:!!f.get('allowMultipleTickets'),
     lateJoining:!!f.get('lateJoining'),voiceEnabled:!!f.get('voiceEnabled'),
     soundEnabled:!!f.get('soundEnabled'),autoApproveClaims:!!f.get('autoApproveClaims'),patterns,
   },res=>{
-    if(!res||res.error) return toast((res&&res.error)||'Could not create game');
+    if(!res||res.error){
+      if(res&&/host login required/i.test(res.error||'')) setHostAuth(null);
+      return toast((res&&res.error)||'Could not create game');
+    }
     session={code:res.code,role:'host',token:res.hostToken}; state=res.state; saveSession(); showGame();
     toast(`Game created. Room code ${res.code}`);
   });

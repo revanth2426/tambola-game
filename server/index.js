@@ -1,5 +1,6 @@
 'use strict';
 const path=require('path');
+const crypto=require('crypto');
 const express=require('express');
 const http=require('http');
 const {Server}=require('socket.io');
@@ -21,6 +22,24 @@ const games=new Map();          // code -> game (authoritative)
 const autoTimers=new Map();     // code -> interval (runtime only)
 const connections=new Set();    // {socket,code,role,playerId}
 const rateBuckets=new Map();    // key -> [timestamps]
+
+/* Host login: only a logged-in host may create games. Players need no login.
+   Credentials come from env, defaulting to admin/admin — change them in
+   production via HOST_USERNAME / HOST_PASSWORD. */
+const HOST_USERNAME=process.env.HOST_USERNAME||'admin';
+const HOST_PASSWORD=process.env.HOST_PASSWORD||'admin';
+const HOST_AUTH_TTL_MS=12*60*60*1000; // 12 hours
+const hostAuthTokens=new Map();       // token -> expiresAt (ms epoch)
+const failedLogins=new Map();         // ip -> [timestamps of failed logins]
+const sha256=v=>crypto.createHash('sha256').update(String(v??'')).digest();
+function safeEqual(a,b){ return crypto.timingSafeEqual(sha256(a),sha256(b)); }
+function validHostAuth(tok){
+  if(!tok||typeof tok!=='string') return false;
+  const exp=hostAuthTokens.get(tok);
+  if(!exp) return false;
+  if(Date.now()>exp){ hostAuthTokens.delete(tok); return false; }
+  return true;
+}
 
 const clean=(v,max=80)=>String(v??'').replace(/[<>"'`]/g,'').trim().slice(0,max);
 const clampInt=(v,min,max,def)=>{const n=parseInt(v,10);return Number.isFinite(n)?Math.min(max,Math.max(min,n)):def;};
@@ -207,6 +226,36 @@ function startAuto(game){
 }
 
 /* ---------- HTTP ---------- */
+app.post('/api/host/login',(req,res)=>{
+  const ip=req.headers['x-forwarded-for']||req.ip||'unknown';
+  const recent=(failedLogins.get(ip)||[]).filter(t=>Date.now()-t<60000);
+  failedLogins.set(ip,recent);
+  if(recent.length>=10)
+    return res.status(429).json({error:'Too many failed login attempts; wait a minute and try again'});
+  const {username,password}=req.body||{};
+  // Evaluate both comparisons always (constant-time, no user-enumeration timing).
+  const userOk=safeEqual(username,HOST_USERNAME);
+  const passOk=safeEqual(password,HOST_PASSWORD);
+  if(!userOk||!passOk){
+    recent.push(Date.now()); failedLogins.set(ip,recent);
+    return res.status(401).json({error:'Invalid host username or password'});
+  }
+  failedLogins.delete(ip);
+  const hostAuthToken=crypto.randomBytes(32).toString('hex');
+  const expiresAt=Date.now()+HOST_AUTH_TTL_MS;
+  hostAuthTokens.set(hostAuthToken,expiresAt);
+  res.json({ok:true,hostAuthToken,expiresAt:new Date(expiresAt).toISOString()});
+});
+app.post('/api/host/logout',(req,res)=>{
+  const tok=(req.body||{}).hostAuthToken;
+  if(tok) hostAuthTokens.delete(tok);
+  res.json({ok:true});
+});
+app.post('/api/host/verify',(req,res)=>{
+  const tok=(req.body||{}).hostAuthToken;
+  if(!validHostAuth(tok)) return res.status(401).json({error:'Host login required'});
+  res.json({ok:true,expiresAt:new Date(hostAuthTokens.get(tok)).toISOString()});
+});
 app.get('/health',(req,res)=>res.json({ok:true,games:games.size,uptime:process.uptime()}));
 app.get('/api/patterns',(req,res)=>res.json(STANDARD_PATTERNS));
 app.get('/api/games/:code/public',(req,res)=>{
@@ -257,6 +306,9 @@ io.on('connection',socket=>{
   const ack=(cb,payload)=>{ if(typeof cb==='function') cb(payload); };
 
   socket.on('game:create',(raw,cb)=>{
+    raw=raw||{};
+    if(!validHostAuth(raw.hostAuthToken))
+      return ack(cb,{error:'Host login required'});
     if(rateLimited('create:'+ip,10)) return ack(cb,{error:'Too many games created; wait a minute'});
     const {game,hostToken}=createGame(raw||{});
     setConnection(socket,game.code,'host');

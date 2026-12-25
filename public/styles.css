@@ -179,3 +179,5 @@ footer{text-align:center;color:var(--muted);padding:24px;font-size:13px}
 .display-grid{display:grid;grid-template-columns:1fr 1.2fr;gap:22px;align-items:start}
 @media(max-width:900px){.display-grid{grid-template-columns:1fr}}
 .display-mode .board .cell{font-size:clamp(15px,2.6vw,24px)}
+
+#hostLoginError{color:#fda4af;font-weight:600}

@@ -37,9 +37,30 @@ async function connect(){
     check('health endpoint',!!(health&&health.ok));
     const home=await (await fetch(BASE+'/')).text();
     check('homepage serves Tambola UI',home.includes('Tambola')&&home.includes('Create a game'));
+    check('homepage shows Host login',home.includes('Host login'));
 
     const host=await connect();
+    // host login enforcement: create without login rejected
+    const noAuth=await emit(host,'game:create',{name:'Should fail',patterns:[{id:'fullHouse'}]});
+    check('create without host login rejected',!!noAuth.error&&/host login required/i.test(noAuth.error),noAuth.error);
+    const badTok=await emit(host,'game:create',{name:'Should fail',hostAuthToken:'deadbeef',patterns:[{id:'fullHouse'}]});
+    check('create with bogus host token rejected',!!badTok.error&&/host login required/i.test(badTok.error));
+    // wrong password -> 401
+    const badLogin=await fetch(BASE+'/api/host/login',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:'admin',password:'wrong'})});
+    check('wrong host password rejected (401)',badLogin.status===401);
+    // correct login admin/admin
+    const loginRes=await fetch(BASE+'/api/host/login',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:'admin',password:'admin'})});
+    const login=await loginRes.json();
+    check('host login admin/admin returns token',loginRes.status===200&&!!login.hostAuthToken&&!!login.expiresAt);
+    const hostAuthToken=login.hostAuthToken;
+    const verifyRes=await fetch(BASE+'/api/host/verify',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({hostAuthToken})});
+    check('host token verifies',verifyRes.status===200);
+
     const created=await emit(host,'game:create',{
+      hostAuthToken,
       name:'Integration Tambola',maxPlayers:50,ticketsPerPlayer:1,approvalRequired:true,
       callingMode:'manual',autoIntervalSec:3,voiceEnabled:true,soundEnabled:true,
       patterns:[{id:'early5',prize:'Test prize',winnersAllowed:1},{id:'fullHouse',prize:'',winnersAllowed:1}]});
@@ -235,6 +256,16 @@ async function connect(){
       csv.includes('ticket')&&csv.includes('early5')===false||csv.includes('Early Five'));
     const csvDenied=await fetch(`${BASE}/api/games/${code}/export.csv`);
     check('CSV export requires host token',csvDenied.status===403);
+
+    // logout invalidates the host auth token
+    const logoutRes=await fetch(BASE+'/api/host/logout',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({hostAuthToken})});
+    check('host logout ok',logoutRes.status===200);
+    const afterLogout=await emit(host,'game:create',{name:'Should fail',hostAuthToken,patterns:[{id:'fullHouse'}]});
+    check('create after logout rejected',!!afterLogout.error&&/host login required/i.test(afterLogout.error));
+    const verifyAfter=await fetch(BASE+'/api/host/verify',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({hostAuthToken})});
+    check('token invalid after logout',verifyAfter.status===401);
 
     host.disconnect(); players.forEach(p=>p.socket.disconnect()); p4b.disconnect();
   }catch(e){

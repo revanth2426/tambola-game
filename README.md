@@ -17,9 +17,24 @@ npm install
 npm start          # http://localhost:3000
 ```
 
-Open the page, create a game as host, then open the join link (or scan the QR
+Open the page, log in as host (default username `admin`, password `admin`),
+create a game, then open the join link (or scan the QR
 code from a phone on the same network using your computer's LAN address) in
 another browser/incognito window to join as a player.
+
+## Host login
+
+Only a logged-in host can create/host a game — the server rejects
+`game:create` without a valid host login token, so hiding the form is not
+the only protection. Players joining a game need **no login**; the room
+code / QR link is enough.
+
+- Default credentials: username `admin`, password `admin`.
+- **Change them in production:** set the `HOST_USERNAME` and
+  `HOST_PASSWORD` environment variables (on Render: your web service →
+  Environment → add both variables → save; the service redeploys).
+- Login sessions last 12 hours and are kept in server memory, so a server
+  restart means logging in again. Failed logins are rate-limited per IP.
 
 ## Tests
 

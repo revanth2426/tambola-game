@@ -26,8 +26,18 @@
       <p>Create a game, show the QR code, approve players, and call numbers — players tick their own tickets and winners are verified by the server.</p>
     </div>
     <div class="grid-2">
-      <form id="createForm" class="card">
+      <div class="card" id="hostCard">
         <h2>Create a game <span class="tag">Host</span></h2>
+        <form id="hostLoginForm">
+          <h3>Host login</h3>
+          <p class="hint">Only the host needs to log in to create a game. Players join with the room code — no login needed.</p>
+          <label>Username <input name="username" autocomplete="username" required></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+          <p class="hint hidden" id="hostLoginError" role="alert"></p>
+          <button class="btn btn-primary btn-big" type="submit">Log in as host</button>
+        </form>
+        <p class="hint hidden" id="hostLoggedIn">Logged in as host · <button class="btn btn-sm" type="button" id="hostLogoutBtn">Log out</button></p>
+      <form id="createForm" class="hidden">
         <label>Game name <input name="name" value="Family Tambola Night" maxlength="60" required></label>
         <div class="row">
           <label>Max players <input name="maxPlayers" type="number" min="2" max="500" value="50"></label>
@@ -62,6 +72,7 @@
         <button class="btn btn-primary btn-big" type="submit">Create game &amp; show QR code</button>
         <p class="hint">You will get a room code and a private host link session on this device. Keep this tab open while hosting.</p>
       </form>
+      </div>
 
       <form id="joinForm" class="card">
         <h2>Join a game <span class="tag tag-blue">Player</span></h2>
