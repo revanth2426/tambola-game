@@ -334,9 +334,11 @@ function showGame(){
       `[data-tick-number="${refocusTick.number}"][data-ticket="${refocusTick.ticket}"]`);
     if(btn) btn.focus({preventScroll:true});
   }
-  if(state.code && !joinUrl){
+  if(state.code && !joinUrl.endsWith('join='+state.code)){
+    joinUrl=''; const el0=$('#joinLink'); if(el0) el0.textContent='Loading join link…';
     fetch(`/api/games/${state.code}/join-url`).then(r=>r.json())
-      .then(d=>{ joinUrl=d.joinUrl; const el=$('#joinLink'); if(el) el.textContent=joinUrl; })
+      .then(d=>{ if(state&&d.code===state.code){ joinUrl=d.joinUrl;
+        const el=$('#joinLink'); if(el) el.textContent=joinUrl; } })
       .catch(()=>{});
   }
 }
@@ -671,6 +673,10 @@ function bindCommon(){
     if(a==='enable-audio') $('#audioBtn').click();
     if(a==='test-voice') testVoice();
   }));
+  const autoInt=$('#autoInterval');
+  if(autoInt) autoInt.addEventListener('change',()=>{
+    if(state&&state.autoEnabled) hostEmit('host:auto',{enabled:true,intervalSec:Number(autoInt.value)});
+  });
   const langSel=$('#langSel');
   if(langSel) langSel.addEventListener('change',()=>{ lang=langSel.value; toast('Announcement language updated'); });
   const vol=$('#volRange');

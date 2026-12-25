@@ -23,7 +23,7 @@
   <section id="homeView">
     <div class="hero">
       <h1>Host a Tambola night.<br><span>Everyone plays from their own phone.</span></h1>
-      <p>Create a game, show the QR code, approve players, and call numbers — tickets mark themselves and winners are verified by the server.</p>
+      <p>Create a game, show the QR code, approve players, and call numbers — players tick their own tickets and winners are verified by the server.</p>
     </div>
     <div class="grid-2">
       <form id="createForm" class="card">
@@ -37,7 +37,7 @@
           <label>Calling mode
             <select name="callingMode"><option value="manual">Manual</option><option value="auto">Automatic</option></select></label>
           <label>Auto interval (seconds)
-            <select name="autoIntervalSec"><option>3</option><option selected>5</option><option>7</option><option>10</option></select></label>
+            <select name="autoIntervalSec"><option>3</option><option selected>5</option><option>7</option><option>10</option><option>15</option></select></label>
         </div>
         <div class="checks">
           <label><input type="checkbox" name="approvalRequired" checked> Host approval to join</label>
@@ -76,7 +76,7 @@
           <ol>
             <li>Host creates a game and displays the QR code.</li>
             <li>Players scan, enter their name, host approves.</li>
-            <li>Tickets appear on each phone and mark automatically as numbers are called.</li>
+            <li>Tickets appear on each phone; players tap numbers to tick them as they are called.</li>
             <li>Tap Claim when you complete a pattern — the server verifies it instantly.</li>
           </ol>
         </div>
