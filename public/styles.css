@@ -136,10 +136,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--cyan);box-shadow:0 0 
 .ticket-grid{display:grid;grid-template-columns:repeat(9,1fr);gap:4px}
 .ticket-grid .tcell{aspect-ratio:.92;display:grid;place-items:center;border:1.5px solid #d9c48f;border-radius:8px;
   background:#fffdf4;font-weight:850;font-size:clamp(14px,4.4vw,21px);position:relative}
+button.tcell{font-family:inherit;color:inherit;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button.tcell:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+button.tcell:active{transform:scale(.96)}
 .ticket-grid .tcell.blank{background:repeating-linear-gradient(45deg,#f3e5bd,#f3e5bd 6px,#efdfae 6px,#efdfae 12px)}
-.ticket-grid .tcell.marked{background:linear-gradient(135deg,#22c55e,#15803d);color:#fff;border-color:#166534}
-.ticket-grid .tcell.marked::after{content:"";position:absolute;left:8%;right:8%;top:50%;height:3px;background:#fff;transform:rotate(-14deg);border-radius:3px}
-.ticket-grid .tcell.just{background:linear-gradient(135deg,#f59e0b,#dc2626);color:#fff;animation:pop .55s ease}
+.ticket-grid .tcell.ticked{background:linear-gradient(135deg,#22c55e,#15803d);color:#fff;border-color:#166534}
+.ticket-grid .tcell.ticked::after{content:"";position:absolute;left:8%;right:8%;top:50%;height:3px;background:#fff;transform:rotate(-14deg);border-radius:3px}
 .claim-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .claim-row .btn{flex:1 1 140px}
 .waiting{text-align:center;padding:44px 20px}

@@ -95,9 +95,15 @@ function ticketSignatures(game){
   for(const p of game.players) for(const t of p.tickets) s.add(JSON.stringify(t.grid));
   return s;
 }
+function ensureMarks(player){
+  // Old saved games predate manual ticking and have no marks object.
+  if(!player.marks || typeof player.marks!=='object' || Array.isArray(player.marks)) player.marks={};
+  return player.marks;
+}
 function allocateTickets(game,player,count){
   const sigs=ticketSignatures(game);
   player.tickets=[];
+  player.marks={}; // fresh tickets start unticked
   for(let i=0;i<count;i++){
     const t=generateTicket(sigs);
     game.ticketCounter+=1;
@@ -142,6 +148,7 @@ function hostState(game){
 function playerState(game,player){
   return {...baseState(game),role:'player',
     me:{id:player.id,name:player.name,status:player.status,tickets:player.tickets,
+      marks:JSON.parse(JSON.stringify(ensureMarks(player))),
       requestedTickets:player.requestedTickets},
     myClaims:game.claims.filter(c=>c.playerId===player.id)};
 }
@@ -273,7 +280,7 @@ io.on('connection',socket=>{
     const playerToken=token();
     const player={id:token(9),name,mobile:clean(raw.mobile,20),tokenHash:hashToken(playerToken),
       status:game.settings.approvalRequired?'pending':'approved',
-      requestedTickets:requested,tickets:[],joinedAt:nowISO(),connected:true};
+      requestedTickets:requested,tickets:[],marks:{},joinedAt:nowISO(),connected:true};
     if(player.status==='approved') allocateTickets(game,player,requested);
     game.players.push(player);
     logEvent(game,'player_joined',`${name} ${player.status==='pending'?'requested to join':'joined'} (${requested} ticket(s))`);
@@ -321,14 +328,14 @@ io.on('connection',socket=>{
       p.status='approved'; allocateTickets(game,p,p.requestedTickets);
       logEvent(game,'player_approved',`${p.name} approved with ${p.tickets.length} ticket(s)`);
       emitToGame(game,'notice',{type:'approved',playerId:p.id,message:`${p.name} approved`});
-    } else if(action==='reject'){ p.status='rejected'; p.tickets=[]; logEvent(game,'player_rejected',p.name); }
-    else if(action==='block'){ p.status='blocked'; p.tickets=[]; logEvent(game,'player_blocked',p.name); }
-    else if(action==='remove'){ p.status='removed'; p.tickets=[]; logEvent(game,'player_removed',p.name); }
+    } else if(action==='reject'){ p.status='rejected'; p.tickets=[]; p.marks={}; logEvent(game,'player_rejected',p.name); }
+    else if(action==='block'){ p.status='blocked'; p.tickets=[]; p.marks={}; logEvent(game,'player_blocked',p.name); }
+    else if(action==='remove'){ p.status='removed'; p.tickets=[]; p.marks={}; logEvent(game,'player_removed',p.name); }
     else if(action==='setTickets'){
       if(game.status!=='lobby') return {error:'Ticket counts can only change before the game starts'};
       const count=clampInt(raw.count,1,6,p.requestedTickets);
       p.requestedTickets=count;
-      if(p.status==='approved') allocateTickets(game,p,count);
+      if(p.status==='approved') allocateTickets(game,p,count); else p.marks={};
       logEvent(game,'tickets_changed',`${p.name}: ${count} ticket(s)`);
     }
     return {ok:true};
@@ -372,6 +379,11 @@ io.on('connection',socket=>{
   hostEvent('host:undo',game=>{
     if(!game.called.length) return {error:'No number to undo'};
     const n=game.called.pop();
+    for(const p of game.players){
+      const marks=ensureMarks(p);
+      for(const ticketId of Object.keys(marks))
+        if(Array.isArray(marks[ticketId])) marks[ticketId]=marks[ticketId].filter(x=>x!==n);
+    }
     logEvent(game,'number_undone',`${n} undone`);
     emitToGame(game,'notice',{type:'undo',message:`Number ${n} was undone by the host`});
     return {ok:true,undone:n};
@@ -402,6 +414,33 @@ io.on('connection',socket=>{
     return {ok:true};
   });
 
+  socket.on('player:toggleMark',(raw,cb)=>{
+    raw=raw||{};
+    if(rateLimited('mark:'+ip+':'+String(raw.playerId||''),120)) return ack(cb,{error:'Too many taps; slow down'});
+    const game=getGame(raw.code);
+    if(!game) return ack(cb,{error:'Game not found'});
+    const player=requirePlayer(game,raw.playerId,raw.playerToken);
+    if(!player) return ack(cb,{error:'Player authorisation required'});
+    if(player.status!=='approved') return ack(cb,{error:'Only approved players can tick numbers'});
+    const ticket=player.tickets.find(t=>t.id===raw.ticketId);
+    if(!ticket) return ack(cb,{error:'Ticket not found'});
+    const number=parseInt(raw.number,10);
+    if(!Number.isInteger(number)||!ticket.numbers.includes(number))
+      return ack(cb,{error:'That number is not on this ticket'});
+    const marks=ensureMarks(player);
+    const ticked=new Set(Array.isArray(marks[ticket.id])?marks[ticket.id]:[]);
+    let nowTicked;
+    if(ticked.has(number)){ ticked.delete(number); nowTicked=false; }
+    else {
+      if(!game.called.includes(number)) return ack(cb,{error:`${number} hasn't been called yet`});
+      ticked.add(number); nowTicked=true;
+    }
+    marks[ticket.id]=[...ticked].sort((a,b)=>a-b);
+    persist(); emitState(game);
+    ack(cb,{ok:true,ticketId:ticket.id,number,ticked:nowTicked,
+      marks:JSON.parse(JSON.stringify(marks)),state:playerState(game,player)});
+  });
+
   socket.on('player:claim',(raw,cb)=>{
     raw=raw||{};
     if(rateLimited('claim:'+ip,30)) return ack(cb,{error:'Too many claims; slow down'});
@@ -418,7 +457,7 @@ io.on('connection',socket=>{
       c.patternId===pattern.id&&['pending','approved'].includes(c.status));
     if(dup) return ack(cb,{error:'You already have a claim for this pattern on this ticket'});
     const approvedCount=game.claims.filter(c=>c.patternId===pattern.id&&c.status==='approved').length;
-    const result=validateClaim(ticket,pattern,game.called);
+    const result=validateClaim(ticket,pattern,game.called,ensureMarks(player)[ticket.id]||[]);
     let valid=result.valid, reason=result.reason;
     if(approvedCount>=pattern.winnersAllowed){ valid=false; reason='This pattern is already closed'; }
     if(pattern.id.startsWith('fullHouse') &&
@@ -477,7 +516,9 @@ async function main(){
   await store.init();
   const saved=await store.load();
   if(saved&&Array.isArray(saved.games)){
-    for(const g of saved.games){ g.autoEnabled=false; games.set(g.code,g); }
+    for(const g of saved.games){ g.autoEnabled=false;
+      for(const p of g.players||[]) ensureMarks(p);
+      games.set(g.code,g); }
     console.log(`[store] restored ${games.size} game(s)`);
   }
   server.listen(PORT,()=>console.log(`Tambola listening on http://localhost:${PORT}`));

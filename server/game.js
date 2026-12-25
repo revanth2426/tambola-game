@@ -111,23 +111,44 @@ function patternRequiredNumbers(ticket, pattern){
   return [];
 }
 
-/** Validate a claim. Returns {valid, reason, matched, required}. */
-function validateClaim(ticket, pattern, calledNumbers){
+/**
+ * Validate a claim. Returns {valid, reason, matched, required}.
+ * When tickedNumbers is provided (manual ticking), a number only counts if
+ * it has been called AND the player has ticked it on this ticket. Omitting
+ * tickedNumbers keeps the legacy called-only behaviour.
+ */
+function validateClaim(ticket, pattern, calledNumbers, tickedNumbers){
   const called=new Set(calledNumbers);
-  const marked=ticket.numbers.filter(n=>called.has(n));
+  const ticked=tickedNumbers===undefined||tickedNumbers===null ? null : new Set(tickedNumbers);
+  const counts=n=>called.has(n) && (!ticked || ticked.has(n));
+  const marked=ticket.numbers.filter(counts);
   if(pattern.id==='early5' || pattern.id==='early7'){
     const need=pattern.id==='early5'?5:7;
-    return { valid: marked.length>=need, matched: marked.slice(0,need), requiredCount:need,
-      reason: marked.length>=need ? 'Pattern complete' : `Only ${marked.length} of ${need} numbers marked` };
+    if(marked.length>=need)
+      return { valid:true, matched:marked.slice(0,need), requiredCount:need, reason:'Pattern complete' };
+    const calledOnTicket=ticket.numbers.filter(n=>called.has(n));
+    if(ticked && calledOnTicket.length>=need){
+      const unticked=calledOnTicket.filter(n=>!ticked.has(n));
+      return { valid:false, matched:marked, requiredCount:need, unticked,
+        reason:`Tick these called numbers first: ${unticked.join(', ')}` };
+    }
+    return { valid:false, matched:marked, requiredCount:need,
+      reason:`Only ${calledOnTicket.length} of ${need} numbers marked` };
   }
   const required=patternRequiredNumbers(ticket,pattern);
   if(required.length===0) return {valid:false,matched:[],required,reason:'This ticket has no numbers in the custom pattern cells'};
   if(pattern.id.startsWith('custom') && required.length<3)
     return {valid:false,matched:[],required,reason:'This ticket has fewer than 3 numbers in the custom pattern cells'};
-  const matched=required.filter(n=>called.has(n));
+  const matched=required.filter(counts);
   const missing=required.filter(n=>!called.has(n));
-  return { valid: missing.length===0, matched, required, missing,
-    reason: missing.length===0 ? 'Pattern complete' : `Missing called numbers: ${missing.join(', ')}` };
+  const unticked=ticked ? required.filter(n=>called.has(n)&&!ticked.has(n)) : [];
+  if(missing.length)
+    return { valid:false, matched, required, missing, unticked,
+      reason:`Missing called numbers: ${missing.join(', ')}` };
+  if(unticked.length)
+    return { valid:false, matched, required, missing, unticked,
+      reason:`Tick these called numbers first: ${unticked.join(', ')}` };
+  return { valid:true, matched, required, missing, unticked, reason:'Pattern complete' };
 }
 
 function nextRandomNumber(calledNumbers){

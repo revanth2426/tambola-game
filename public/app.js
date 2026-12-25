@@ -318,6 +318,9 @@ $('#joinForm').addEventListener('submit',e=>{
 /* ---------- Rendering ---------- */
 function showGame(){
   if(!state) return;
+  const active=document.activeElement;
+  const refocusTick=active&&active.dataset&&active.dataset.tickNumber
+    ? {ticket:active.dataset.ticket,number:active.dataset.tickNumber} : null;
   syncWakeLock(); // keep screen awake while playing/paused; released when ended
   document.title=state.current?`${state.current} · ${state.name} — Tambola`:`${state.name} — Tambola`;
   $('#homeView').classList.add('hidden');
@@ -326,6 +329,11 @@ function showGame(){
   if(state.role==='host') renderHost();
   else if(state.role==='display') renderDisplay();
   else renderPlayer();
+  if(refocusTick){
+    const btn=document.querySelector(
+      `[data-tick-number="${refocusTick.number}"][data-ticket="${refocusTick.ticket}"]`);
+    if(btn) btn.focus({preventScroll:true});
+  }
   if(state.code && !joinUrl){
     fetch(`/api/games/${state.code}/join-url`).then(r=>r.json())
       .then(d=>{ joinUrl=d.joinUrl; const el=$('#joinLink'); if(el) el.textContent=joinUrl; })
@@ -494,17 +502,20 @@ function renderHost(){
   bindCommon();
 }
 
-function ticketHtml(ticket,called,bestId){
-  const marked=ticket.numbers.filter(n=>called.has(n)).length;
-  const pct=Math.round(marked/15*100);
+function ticketHtml(ticket,marks,bestId){
+  const ticked=new Set((marks&&marks[ticket.id])||[]);
+  const tickedCount=ticket.numbers.filter(n=>ticked.has(n)).length;
+  const pct=Math.round(tickedCount/15*100);
   return `<div class="ticket ${ticket.id===bestId?'best':''}">
     <div class="ticket-head"><b>Ticket ${esc(ticket.id)}</b>
-      <span>${marked}/15 marked · ${15-marked} remaining · ${pct}%${marked===15?' · FULL HOUSE READY':''}</span></div>
+      <span>${tickedCount}/15 ticked · ${15-tickedCount} remaining · ${pct}%${tickedCount===15?' · FULL HOUSE READY':''}</span></div>
     <div class="progress"><i style="width:${pct}%"></i></div>
     <div class="ticket-grid">${ticket.grid.flat().map(v=>{
-      if(v===null) return '<span class="tcell blank"></span>';
-      const cls=v===state.current?'marked just':called.has(v)?'marked':'';
-      return `<span class="tcell ${cls}">${v}</span>`;
+      if(v===null) return '<span class="tcell blank" aria-hidden="true"></span>';
+      const isTicked=ticked.has(v);
+      return `<button type="button" class="tcell ${isTicked?'ticked':''}"
+        data-tick-number="${v}" data-ticket="${ticket.id}" aria-pressed="${isTicked}"
+        aria-label="Number ${v}${isTicked?', ticked':', not ticked'}">${v}</button>`;
     }).join('')}</div>
     <div class="claim-row">
       ${state.settings.patterns.filter(p=>p.open).map(p=>
@@ -530,8 +541,8 @@ function renderPlayer(){
       <p class="hint">Status: ${esc(me.status)}. Please speak to the host, or leave and join again with a new request.</p></div>`;
     return;
   }
-  const called=calledSet();
-  const progress=me.tickets.map(t=>t.numbers.filter(n=>called.has(n)).length);
+  const marks=me.marks||{};
+  const progress=me.tickets.map(t=>t.numbers.filter(n=>(marks[t.id]||[]).includes(n)).length);
   const bestId=me.tickets.length>1?me.tickets[progress.indexOf(Math.max(...progress))].id:null;
   $('#gameRoot').innerHTML=`
     ${headHtml(`Player · ${esc(me.name)}`)}
@@ -541,7 +552,8 @@ function renderPlayer(){
       ${state.status==='paused'?'<p class="hint">Game paused by the host.</p>':''}
       ${state.status==='ended'?'<p class="hint">Game ended. Thanks for playing.</p>':''}
     </div>
-    ${me.tickets.map(t=>ticketHtml(t,called,bestId)).join('')}
+    <p class="hint" style="text-align:center">Tap numbers on your ticket to tick them as they're called. Tap again to untick. Only called numbers can be ticked — tick your pattern before claiming.</p>
+    ${me.tickets.map(t=>ticketHtml(t,marks,bestId)).join('')}
     ${audioBarHtml()}
     <div class="host-layout"><div>
       <div class="card"><h2>Called numbers</h2>${boardHtml(false)}
@@ -615,6 +627,15 @@ function bindCommon(){
   }));
   root.querySelectorAll('[data-claim]').forEach(b=>b.addEventListener('click',()=>{
     hostEmit('host:claimDecision',{claimId:b.dataset.id,approve:b.dataset.claim==='approve'});
+  }));
+  root.querySelectorAll('[data-tick-number]').forEach(b=>b.addEventListener('click',()=>{
+    const number=Number(b.dataset.tickNumber);
+    if(!calledSet().has(number)) return toast(`${number} hasn't been called yet`);
+    socket.emit('player:toggleMark',{code:session.code,playerId:session.playerId,
+      playerToken:session.token,ticketId:b.dataset.ticket,number},res=>{
+      if(!res||res.error) return toast((res&&res.error)||'Could not tick that number');
+      if(res.state){ state=res.state; showGame(); }
+    });
   }));
   root.querySelectorAll('[data-claim-pattern]').forEach(b=>b.addEventListener('click',()=>{
     ensureAudio();

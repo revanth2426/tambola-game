@@ -111,11 +111,20 @@ Internal Database URL as the web service's `DATABASE_URL` environment variable.
    tapping a number on the board (manual, with confirmation), or **auto-call**
    at 3/5/7/10/15s. Pause/resume, repeat last (re-announces), undo last, and
    end (with confirmation) are all synced instantly to every device.
-5. Player tickets **auto-mark** with strike-through; progress (marked /
-   remaining / %) updates per ticket. Players see the current number, last 5,
-   the full 90 grid, winners, patterns and announcements.
-6. **Claims:** players tap Claim per pattern per ticket. The server validates
-   against the ticket and called numbers, checks the pattern is still open,
+5. Players **tick their own tickets manually**: tap a number to tick it
+   (strike-through), tap again to untick. Only numbers that have actually
+   been called can be ticked — tapping an uncalled number is rejected.
+   Called-but-unticked numbers are not highlighted on the ticket, so
+   players must listen and tick themselves. Ticks are stored server-side
+   per player per ticket, so refresh/reconnect restores them, multiple
+   tickets tick independently, and a host undo removes that tick from
+   everyone. Progress shows ticked / remaining / % per ticket. Players see
+   the current number, last 5, the full 90 grid, winners, patterns and
+   announcements.
+6. **Claims:** players tap Claim per pattern per ticket, after ticking the
+   pattern's numbers. The server validates that the pattern numbers are
+   both called **and ticked** (an unticked claim is rejected with the
+   numbers to tick first), checks the pattern is still open,
    blocks duplicates, and sends valid claims to the host to approve/reject
    (or auto-approves if enabled). Approved winners are broadcast to everyone
    with confetti and a winner sound; the pattern closes when its winner
@@ -202,5 +211,6 @@ recommended), `DATA_FILE` (optional local JSON path).
   with the custom builder.
 - No user accounts: identity is room code + device session token, by design
   for frictionless QR joining.
-- Manual ticket marking is not offered; auto-marking is authoritative, which
-  prevents disputes.
+- Ticket ticking is manual (players tick called numbers themselves);
+  the server only accepts ticks for called numbers and validates claims
+  against called + ticked numbers, which prevents false marks.

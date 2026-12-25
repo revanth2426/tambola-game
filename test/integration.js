@@ -133,8 +133,57 @@ async function connect(){
     }
     await wait(300);
     p3state=p3.seen.states[p3.seen.states.length-1];
+    const p3ticket=p3state.me.tickets[0];
+    const toggle=(sock,p,ticketId,number)=>emit(sock,'player:toggleMark',
+      {code,playerId:p.playerId,playerToken:p.playerToken,ticketId,number});
+
+    // (a) ticking an uncalled number is rejected
+    const uncalled=p3ticket.numbers.find(n=>!p3state.called.includes(n));
+    const badTick=await toggle(p3.socket,p3,p3ticket.id,uncalled);
+    check('ticking an uncalled number is rejected',
+      !!badTick.error&&badTick.error.includes("hasn't been called yet"),badTick.error);
+    // ticking a number not on the ticket / another player's ticket is rejected
+    const notMine=await toggle(p3.socket,p3,p3ticket.id,
+      Array.from({length:90},(_,i)=>i+1).find(n=>!p3ticket.numbers.includes(n)));
+    check('ticking a number not on own ticket is rejected',!!notMine.error);
+
+    // (d) Early Five claim before ticking the 5 called numbers is invalid
+    const earlyClaim=await emit(p3.socket,'player:claim',{code,playerId:p3.playerId,
+      playerToken:p3.playerToken,patternId:'early5',ticketId:p3ticket.id});
+    check('Early Five claim before ticking is invalid',
+      !!earlyClaim.ok&&earlyClaim.claim.valid===false&&
+      earlyClaim.claim.reason.startsWith('Tick these called numbers first'),
+      earlyClaim.claim&&earlyClaim.claim.reason);
+
+    // (b) ticking the 5 called numbers works
+    let tickRes=null;
+    for(const n of needed) tickRes=await toggle(p3.socket,p3,p3ticket.id,n);
+    check('ticking called numbers works',
+      !!tickRes.ok&&tickRes.ticked===true&&
+      needed.every(n=>(tickRes.state.me.marks[p3ticket.id]||[]).includes(n)),
+      JSON.stringify(tickRes.state&&tickRes.state.me.marks));
+    // ticks persist across reconnect (fresh socket, session resume)
+    const p3b=await connect();
+    const p3resumed=await emit(p3b,'session:resume',
+      {code,role:'player',playerId:p3.playerId,token:p3.playerToken});
+    check('ticks persist across reconnect',
+      !!p3resumed.ok&&needed.every(n=>(p3resumed.state.me.marks[p3ticket.id]||[]).includes(n)));
+    p3b.disconnect(); await wait(200);
+    // other players do not see p3's marks
+    const p2latest=p2.seen.states[p2.seen.states.length-1];
+    check("other players' marks are not leaked",
+      !JSON.stringify(p2latest.me.marks||{}).includes(p3ticket.id));
+
+    // (c) untick works, then re-tick for the claim
+    const untick=await toggle(p3.socket,p3,p3ticket.id,needed[0]);
+    check('unticking works',!!untick.ok&&untick.ticked===false&&
+      !(untick.state.me.marks[p3ticket.id]||[]).includes(needed[0]));
+    const retick=await toggle(p3.socket,p3,p3ticket.id,needed[0]);
+    check('re-ticking after untick works',!!retick.ok&&retick.ticked===true);
+
+    // (d) after ticking, the Early Five claim is valid
     const goodClaim=await emit(p3.socket,'player:claim',{code,playerId:p3.playerId,
-      playerToken:p3.playerToken,patternId:'early5',ticketId:p3state.me.tickets[0].id});
+      playerToken:p3.playerToken,patternId:'early5',ticketId:p3ticket.id});
     check('valid Early Five claim accepted as pending',
       !!goodClaim.ok&&goodClaim.claim.valid===true&&goodClaim.claim.status==='pending');
     const dupClaim=await emit(p3.socket,'player:claim',{code,playerId:p3.playerId,
@@ -148,6 +197,21 @@ async function connect(){
     await wait(400);
     check('host approves winner',!!r.ok&&r.state.winners.length===1);
     check('winner broadcast to all 5 players',winnerSeen===5,`${winnerSeen}/5`);
+
+    // (e) host undo removes that number from players' ticks
+    p3state=p3.seen.states[p3.seen.states.length-1];
+    const fresh=p3ticket.numbers.find(n=>!p3state.called.includes(n));
+    let cr2=await emit(host,'host:callManual',{code,hostToken,number:fresh});
+    check('manual call for undo-tick check',!!cr2.ok);
+    const freshTick=await toggle(p3.socket,p3,p3ticket.id,fresh);
+    check('tick fresh number before undo',!!freshTick.ok&&freshTick.ticked===true);
+    r=await emit(host,'host:undo',{code,hostToken});
+    await wait(300);
+    p3state=p3.seen.states[p3.seen.states.length-1];
+    check('undo removes the tick from the player',
+      !!r.ok&&r.undone===fresh&&!p3state.called.includes(fresh)&&
+      !(p3state.me.marks[p3ticket.id]||[]).includes(fresh),
+      `marks=${JSON.stringify(p3state.me.marks[p3ticket.id])}`);
 
     // reconnect restore for player 4
     const p4=players[3];

@@ -47,6 +47,31 @@ test('pattern validation: lines, corners, full house, early five, custom',()=>{
   assert.strictEqual(validateClaim(ticket,custom,[1,21]).valid,false);
 });
 
+test('manual ticking: claim needs numbers called AND ticked',()=>{
+  const grid=[[1,null,21,null,41,null,61,null,81],
+              [3,11,null,31,null,51,null,71,null],
+              [5,null,25,null,45,null,65,null,90]];
+  const ticket={id:'T001',grid,numbers:grid.flat().filter(Boolean)};
+  const top=[1,21,41,61,81];
+  // called but not ticked -> invalid, told what to tick
+  let r=validateClaim(ticket,{id:'topLine'},top,top.slice(0,4));
+  assert.strictEqual(r.valid,false);
+  assert.match(r.reason,/Tick these called numbers first: 81/);
+  // called and ticked -> valid
+  assert.strictEqual(validateClaim(ticket,{id:'topLine'},top,top).valid,true);
+  // ticked cannot substitute for called
+  r=validateClaim(ticket,{id:'topLine'},top.slice(0,4),top);
+  assert.strictEqual(r.valid,false);
+  assert.match(r.reason,/Missing called numbers: 81/);
+  // early five: 5 called, only 4 ticked -> invalid; tick the 5th -> valid
+  r=validateClaim(ticket,{id:'early5'},top,top.slice(0,4));
+  assert.strictEqual(r.valid,false);
+  assert.match(r.reason,/Tick these called numbers first/);
+  assert.strictEqual(validateClaim(ticket,{id:'early5'},top,top).valid,true);
+  // legacy call without ticked set still validates on called numbers
+  assert.strictEqual(validateClaim(ticket,{id:'topLine'},top).valid,true);
+});
+
 test('calling never repeats and covers 1-90',()=>{
   const called=[];
   for(let i=0;i<90;i++){ const n=nextRandomNumber(called); assert.ok(n>=1&&n<=90); called.push(n); }
